@@ -1,12 +1,14 @@
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { v4 as uuid } from "uuid";
 import adminClient from "../utils/AdminClient.ts";
-import { switchOff, switchOn } from "../utils/form.ts";
+import { chooseFileByLocator } from "../utils/file-chooser.ts";
+import { selectItem, switchOff, switchOn } from "../utils/form.ts";
 import { login } from "../utils/login.ts";
 import { assertNotificationMessage } from "../utils/masthead.ts";
 import { assertModalTitle, cancelModal, confirmModal } from "../utils/modal.ts";
 import { goToClients, goToRealm } from "../utils/sidebar.ts";
-import { clickTableRowItem } from "../utils/table.ts";
+import { clickTableRowItem, searchItem } from "../utils/table.ts";
 import { goToAdvancedTab, revertFineGrain, saveFineGrain } from "./advanced.ts";
 import {
   assertCertificates,
@@ -35,6 +37,19 @@ import {
   selectEncryptionMaskGenerationFunctionInput,
   setTermsOfServiceUrl,
 } from "./saml.ts";
+
+// The server stores SAML certificates without the PEM header/footer and
+// line breaks (see PemUtils.removeBeginEnd), so compare normalized content.
+const normalizePem = (pem: string) =>
+  pem
+    .replaceAll(/-----BEGIN (.*)-----/g, "")
+    .replaceAll(/-----END (.*)----/g, "")
+    .replaceAll("\r\n", "")
+    .replaceAll("\n", "")
+    .trim();
+
+const readTestFile = (file: string) =>
+  readFileSync(new URL(`../utils/files/${file}`, import.meta.url), "utf-8");
 
 test.describe.serial("Fine Grain SAML Endpoint Configuration", () => {
   const realmName = `saml-advanced-tab-${uuid()}`;
@@ -257,5 +272,56 @@ test.describe.serial("Clients SAML tests", () => {
     await saveSamlSettings(page);
 
     await assertNotificationMessage(page, "Client successfully updated");
+  });
+
+  test("should keep the imported signing certificate when the client is saved", async ({
+    page,
+  }) => {
+    const clientName = `saml-import-certificate-${uuid()}`;
+    const seedCertificate = normalizePem(readTestFile("cert-seed.pem"));
+    const importedCertificate = normalizePem(readTestFile("cert.pem"));
+
+    await adminClient.createClient({
+      protocol: "saml",
+      clientId: clientName,
+      realm: realmName,
+      attributes: {
+        "saml.client.signature": "true",
+        "saml.signing.certificate": seedCertificate,
+      },
+    });
+
+    await goToClients(page);
+    await searchItem(page, "Search for client", clientName);
+    await clickTableRowItem(page, clientName);
+    await goToKeysTab(page);
+
+    await expect(page.getByTestId("certificate")).toHaveValue(seedCertificate);
+
+    await page.getByRole("button", { name: "Import key" }).click();
+    await selectItem(page, "#format", "Certificate PEM");
+    await chooseFileByLocator(
+      page,
+      "../utils/files/cert.pem",
+      page.locator("#importFile-browse-button"),
+    );
+    await confirmModal(page);
+    await assertNotificationMessage(page, "New certificate imported");
+
+    // the imported certificate is displayed without reloading the page
+    await expect(page.getByTestId("certificate")).toHaveValue(
+      importedCertificate,
+    );
+
+    await goToClientSettingsTab(page);
+    await saveSamlSettings(page);
+    await assertNotificationMessage(page, "Client successfully updated");
+
+    // saving the client must not submit the stale certificate that was
+    // loaded with the form back to the server
+    const client = await adminClient.getClient(clientName, realmName);
+    expect(client?.attributes?.["saml.signing.certificate"]).toBe(
+      importedCertificate,
+    );
   });
 });

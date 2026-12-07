@@ -511,7 +511,7 @@ export default function ClientDetails() {
                   />
                 )}
                 {client.protocol === "saml" && (
-                  <SamlKeys clientId={clientId} save={save} />
+                  <SamlKeys clientId={clientId} save={save} refresh={refresh} />
                 )}
               </Tab>
             )}

@@ -36,6 +36,7 @@ import { SamlKeysDialog } from "./SamlKeysDialog";
 type SamlKeysProps = {
   clientId: string;
   save: () => void;
+  refresh: () => void;
 };
 
 type KeyMapping = {
@@ -193,7 +194,11 @@ const KeySection = ({
   );
 };
 
-export const SamlKeys = ({ clientId, save }: SamlKeysProps) => {
+export const SamlKeys = ({
+  clientId,
+  save,
+  refresh: refreshParent,
+}: SamlKeysProps) => {
   const { adminClient } = useAdminClient();
 
   const { t } = useTranslation();
@@ -240,6 +245,10 @@ export const SamlKeys = ({ clientId, save }: SamlKeysProps) => {
       const info = [...(keyInfo || [])];
       info[index] = serverInfo;
       setKeyInfo(info);
+
+      // refresh the client form so it does not submit the stale certificate
+      // attributes back to the server on the next save
+      refreshParent();
 
       addAlert(t("generateSuccess"), AlertVariant.success);
     } catch (error) {
@@ -309,7 +318,12 @@ export const SamlKeys = ({ clientId, save }: SamlKeysProps) => {
               id={clientId}
               attr={attr}
               onClose={() => setImportOpen(undefined)}
-              onImported={() => setRefresh(refresh + 1)}
+              onImported={() => {
+                setRefresh(refresh + 1);
+                // refresh the client form so it does not submit the stale
+                // certificate attributes back to the server on the next save
+                refreshParent();
+              }}
             />
           )}
           <KeySection
